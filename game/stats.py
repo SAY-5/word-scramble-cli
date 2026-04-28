@@ -7,7 +7,13 @@ from rich.align import Align
 from rich.text import Text
 
 from game.menu import read_key
-from game.core import load_save, save_data
+from game.core import SAVE, load_save, save_data
+
+# `load_save` is re-exported here for backwards compat with any caller that
+# may have imported it via `from game.stats import load_save`. The module
+# itself reaches into `SAVE` directly (sourced from `game.core`) so that
+# mutations made here stay visible to the rest of the game.
+_ = load_save
 
 
 # 🔥 PLAYER SELECTOR WITH PREVIEW
@@ -382,3 +388,10 @@ def profile_menu():
 
                 elif ch in ("CTRL_Q", "CTRL_C"):
                     return
+            except KeyboardInterrupt:
+                # The `try` opened at the top of this loop iteration has been
+                # missing its `except`/`finally`, so the file failed to parse
+                # at all. Catching KeyboardInterrupt here matches the pattern
+                # used in `select_player_with_preview` and `confirm_action`
+                # above and gives the menu a clean exit on Ctrl+C.
+                return
