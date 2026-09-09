@@ -3,7 +3,7 @@ import json
 import random
 import time
 import sys
-import msvcrt
+from game.keyboard import key_available, keyboard_mode, read_key as read_char
 
 from rich.live import Live
 from rich.layout import Layout
@@ -37,48 +37,6 @@ YELLOW = "\033[93m"
 RESET = "\033[0m"
 
 
-def read_char():
-    ch = msvcrt.getch()
-
-    # Arrow keys
-    if ch in (b'\x00', b'\xe0'):
-        ch2 = msvcrt.getch()
-
-        if ch2 == b'H':
-            return "UP"
-        elif ch2 == b'P':
-            return "DOWN"
-        elif ch2 == b'K':
-            return "LEFT"
-        elif ch2 == b'M':
-            return "RIGHT"
-        elif ch2 == b'<': # F2 key
-            return "SKIP"
-        return ""
-
-    # Ctrl+Q
-    if ch == b'\x11':
-        return "CTRL_Q"
-
-    # Ctrl+C
-    if ch == b'\x03':
-        return "CTRL_C"
-
-    # Backspace
-    if ch == b'\x08':
-        return "BACKSPACE"
-
-    # Enter
-    if ch == b'\r':
-        return "ENTER"
-
-
-    try:
-        return ch.decode()
-    except:
-        return ""
-
-
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAVE_PATH = os.path.join(BASE, "data", "save.json")
 HINTS_PATH = os.path.join(BASE, "data", "hints.json")
@@ -90,13 +48,24 @@ def valid(w):
 
 
 
-# ===== LOAD CACHE =====
-try:
-    with open(HINTS_PATH, encoding="utf-8") as f:
-        HINTS = json.load(f)
-except:
-    HINTS = {}
-WORDS = [w for w in HINTS.keys() if valid(w)]
+# Data is loaded explicitly at startup, never as an import side effect.
+HINTS = {}
+WORDS = []
+
+
+def initialize_game():
+    loaded = load_save()
+    SAVE.clear()
+    SAVE.update(loaded)
+    try:
+        with open(HINTS_PATH, encoding="utf-8") as f:
+            hints = json.load(f)
+    except (OSError, ValueError):
+        hints = {}
+    HINTS.clear()
+    HINTS.update(hints if isinstance(hints, dict) else {})
+    WORDS[:] = [w for w in HINTS if valid(w)]
+
 
 def get_meaning(word):
     if word in HINTS:
@@ -135,6 +104,8 @@ def load_save():
 
         if "global" not in data or not isinstance(data["global"], dict):
             data["global"] = {"best_score": 0, "best_streak": 0, "games": 0}
+        for field in ("best_score", "best_streak", "games"):
+            data["global"].setdefault(field, 0)
 
         # 🔥 SESSION STORAGE
         if "session" not in data or not isinstance(data["session"], dict):
@@ -158,8 +129,32 @@ def load_save():
     # ✅ fresh file
     return {
         "global": {"best_score": 0, "best_streak": 0, "games": 0},
-        "players": {}
+        "players": {},
+        "session": {"active": False},
+        "current_profile": None,
     }
+
+
+def create_profile(name):
+    """Select a trimmed name, preserving stats if that profile already exists."""
+    name = name.strip()
+    if not name:
+        raise ValueError("profile name must not be empty")
+    SAVE["players"].setdefault(name, {
+        "best_score": 0, "best_streak": 0, "games": 0,
+        "attempts": 0, "correct": 0, "skips_used": 0,
+        "last_score": 0, "last_streak": 0, "preferred_difficulty": "medium",
+    })
+    SAVE["current_profile"] = name
+    return name
+
+
+def delete_profile(name):
+    SAVE["players"].pop(name, None)
+    if SAVE.get("current_profile") == name:
+        SAVE["current_profile"] = None
+    if SAVE.get("session", {}).get("profile") == name:
+        SAVE["session"] = {"active": False}
 
 
 def save_data(data):
@@ -222,7 +217,7 @@ def choose_existing_player(live):
 
         # 🔥 INPUT HANDLING (FIXED)
         try:
-            if msvcrt.kbhit():
+            if key_available():
                 ch = read_char()
             else:
                 time.sleep(0.03)
@@ -281,7 +276,7 @@ def save_prompt(live, score, streak):
         live.update(Align.center(panel, vertical="middle"))
 
         try:
-            if msvcrt.kbhit():
+            if key_available():
                 ch = read_char()
             else:
                 time.sleep(0.03)
@@ -322,9 +317,9 @@ def save_prompt(live, score, streak):
             current_input += ch
 
 
-SAVE = load_save()
+SAVE = {"global": {"best_score": 0, "best_streak": 0, "games": 0},
+        "players": {}, "session": {"active": False}, "current_profile": None}
 CURRENT_PROFILE = None
-save_data(SAVE)
 
 def scramble(w, difficulty):
     if difficulty == "easy":
@@ -531,6 +526,10 @@ def start_game(difficulty, profile):
             elif difficulty == "hard":
                 pool = [w for w in WORDS if len(w) >= 6]
 
+        if not pool and not resume_mode:
+            print(f"No words available for {difficulty} mode. Check data/hints.json.")
+            return "menu"
+
         if resume_mode:
             word = session["word"]
         else:
@@ -563,7 +562,7 @@ def start_game(difficulty, profile):
         current_input = ""
         cursor_pos = 0
 
-        with Live(refresh_per_second=30, screen=True) as live:
+        with keyboard_mode(), Live(refresh_per_second=30, screen=True) as live:
 
             while True:
                 if feedback and time.time() - feedback_time > 1:
@@ -578,7 +577,7 @@ def start_game(difficulty, profile):
                 ))
 
                 try:
-                    if msvcrt.kbhit():
+                    if key_available():
                         ch = read_char()
                     else:
                         time.sleep(0.03)
@@ -591,6 +590,7 @@ def start_game(difficulty, profile):
                     if skips > 0:
                         skips -= 1
                         total_skips += 1
+                        resume_mode = False
                         feedback = f"⤼ Skipped! Remaining: {skips}"
                         feedback_time = time.time()
 
@@ -721,7 +721,7 @@ def start_game(difficulty, profile):
                         )
                         cursor_pos -= 1
 
-                else:
+                elif len(ch) == 1 and ch.isprintable():
                     current_input = (
                         current_input[:cursor_pos] +
                         ch +
@@ -733,6 +733,3 @@ def start_game(difficulty, profile):
     #     print("\nYou failed this level. Retry.")
     #     input("Press Enter → Retry Level...")
     #     continue
-
-
-from game.menu import show_menu

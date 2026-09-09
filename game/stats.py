@@ -1,4 +1,4 @@
-import msvcrt
+from game.keyboard import key_available, keyboard_mode
 import time
 
 from rich.live import Live
@@ -7,7 +7,7 @@ from rich.align import Align
 from rich.text import Text
 
 from game.menu import read_key
-from game.core import load_save, save_data
+from game.core import SAVE, save_data, create_profile, delete_profile
 
 
 # 🔥 PLAYER SELECTOR WITH PREVIEW
@@ -20,7 +20,7 @@ def select_player_with_preview(title="Select Player"):
 
     selected = 0
 
-    with Live(refresh_per_second=20, screen=True) as live:
+    with keyboard_mode(), Live(refresh_per_second=20, screen=True) as live:
         while True:
             text = Text("\n")
 
@@ -47,7 +47,7 @@ def select_player_with_preview(title="Select Player"):
             live.update(panel)
 
             try:
-                if msvcrt.kbhit():
+                if key_available():
                     ch = read_key()
                 else:
                     time.sleep(0.03)
@@ -73,7 +73,7 @@ def confirm_action(message):
     options = ["Yes", "No"]
     selected = 1
 
-    with Live(refresh_per_second=20, screen=True) as live:
+    with keyboard_mode(), Live(refresh_per_second=20, screen=True) as live:
         while True:
             text = Text("\n\n")
             text.append(message + "\n\n", style="bold yellow")
@@ -94,7 +94,7 @@ def confirm_action(message):
             live.update(panel)
 
             try:
-                if msvcrt.kbhit():
+                if key_available():
                     ch = read_key()
                 else:
                     time.sleep(0.03)
@@ -127,7 +127,7 @@ def show_reset_menu():
 
     selected = 0
 
-    with Live(refresh_per_second=20, screen=True) as live:
+    with keyboard_mode(), Live(refresh_per_second=20, screen=True) as live:
         while True:
             text = Text("\n\n")
 
@@ -147,7 +147,7 @@ def show_reset_menu():
             live.update(panel)
 
             try:
-                if msvcrt.kbhit():
+                if key_available():
                     ch = read_key()
                 else:
                     time.sleep(0.03)
@@ -174,7 +174,7 @@ def setup_profile():
     selected = 0
     name_input = ""
 
-    with Live(refresh_per_second=20, screen=True) as live:
+    with keyboard_mode(), Live(refresh_per_second=20, screen=True) as live:
         while True:
             text = Text("\n")
 
@@ -200,59 +200,32 @@ def setup_profile():
 
             live.update(panel)
 
-            if msvcrt.kbhit():
-                ch = msvcrt.getch()
-
-                # 🔥 SPECIAL KEYS (arrows)
-                if ch in (b'\x00', b'\xe0'):
-                    ch2 = msvcrt.getch()
-
-                    if ch2 == b'H':  # UP
-                        selected = (selected - 1) % 2
-                    elif ch2 == b'P':  # DOWN
-                        selected = (selected + 1) % 2
-                    elif ch2 == b'K':  # LEFT
-                        selected = (selected - 1) % 2
-                    elif ch2 == b'M':  # RIGHT
-                        selected = (selected + 1) % 2
+            try:
+                if not key_available():
+                    time.sleep(0.03)
                     continue
+                ch = read_key()
+            except KeyboardInterrupt:
+                return None
 
-                # 🔥 ENTER
-                if ch == b'\r':
-                    if selected == 0 and name_input.strip():
-                        name = name_input.strip()
+            if ch in ("UP", "LEFT", "DOWN", "RIGHT"):
+                selected = (selected + 1) % 2
+            elif ch == "ENTER":
+                if selected == 0 and name_input.strip():
+                    name = create_profile(name_input)
+                    save_data(SAVE)
+                    return name
+                elif selected == 1:
+                    SAVE["current_profile"] = None
+                    save_data(SAVE)
+                    return None
+            elif ch in ("CTRL_Q", "CTRL_C"):
+                return None
+            elif ch == "BACKSPACE":
+                name_input = name_input[:-1]
+            elif selected == 0 and len(ch) == 1 and ch.isprintable():
+                name_input += ch
 
-                        SAVE["players"][name] = {
-                            "best_score": 0,
-                            "best_streak": 0,
-                            "games": 0,
-                            "attempts": 0,
-                            "correct": 0,
-                            "skips_used": 0,
-                            "last_score": 0,
-                            "last_streak": 0
-                        }
-
-                        SAVE["current_profile"] = name
-                        save_data(SAVE)
-                        return name
-
-                    elif selected == 1:
-                        SAVE["current_profile"] = None
-                        save_data(SAVE)
-                        return None
-
-                # 🔥 BACKSPACE
-                elif ch == b'\x08':
-                    name_input = name_input[:-1]
-
-                else:
-                    try:
-                        char = ch.decode()
-                        if selected == 0 and char.isprintable():
-                            name_input += char
-                    except:
-                        pass
 
 def profile_menu():
 
@@ -267,7 +240,7 @@ def profile_menu():
 
     selected = 0
 
-    with Live(refresh_per_second=20, screen=True) as live:
+    with keyboard_mode(), Live(refresh_per_second=20, screen=True) as live:
         while True:
             try:
                 text = Text("\n")
@@ -282,7 +255,7 @@ def profile_menu():
 
                 current = SAVE.get("current_profile")
                 current_text = current if current else "Casual"
-                
+
                 text.append(f"\nCurrent: {current_text}\n", style="yellow")
                 text.append("\n[Enter = Select | Ctrl+Q = Back]", style="dim")
 
@@ -296,7 +269,7 @@ def profile_menu():
                 live.update(panel)
 
                 try:
-                    if msvcrt.kbhit():
+                    if key_available():
                         ch = read_key()
                     else:
                         time.sleep(0.03)
@@ -330,45 +303,27 @@ def profile_menu():
                             )
                             live.update(Align.center(popup, vertical="middle"))
 
-                            if msvcrt.kbhit():
-                                ch = msvcrt.getch()
-
-                                if ch == b'\r' and name.strip():
-                                    SAVE["players"][name] = {
-                                        "best_score": 0,
-                                        "best_streak": 0,
-                                        "games": 0,
-                                        "attempts": 0,
-                                        "correct": 0,
-                                        "skips_used": 0,
-                                        "last_score": 0,
-                                        "last_streak": 0
-                                    }
-                                    SAVE["current_profile"] = name
-                                    save_data(SAVE)
-                                    break
-
-                                elif ch == b'\x08':
-                                    name = name[:-1]
-
-                                else:
-                                    try:
-                                        c = ch.decode()
-                                        if c.isprintable():
-                                            name += c
-                                    except:
-                                        pass
+                            if not key_available():
+                                time.sleep(0.03)
+                                continue
+                            ch = read_key()
+                            if ch == "ENTER" and name.strip():
+                                create_profile(name)
+                                save_data(SAVE)
+                                break
+                            elif ch in ("CTRL_Q", "CTRL_C"):
+                                break
+                            elif ch == "BACKSPACE":
+                                name = name[:-1]
+                            elif len(ch) == 1 and ch.isprintable():
+                                name += ch
 
                     # 🔹 DELETE PROFILE
                     elif selected == 2:
                         name = select_player_with_preview("Delete Profile")
                         if name:
                             if confirm_action(f"Delete {name}?"):
-                                del SAVE["players"][name]
-
-                                if SAVE.get("current_profile") == name:
-                                    SAVE["current_profile"] = None
-
+                                delete_profile(name)
                                 save_data(SAVE)
 
                     # 🔹 CASUAL MODE
@@ -382,3 +337,5 @@ def profile_menu():
 
                 elif ch in ("CTRL_Q", "CTRL_C"):
                     return
+            except KeyboardInterrupt:
+                return

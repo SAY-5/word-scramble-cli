@@ -1,4 +1,4 @@
-import msvcrt
+from game.keyboard import key_available, keyboard_mode, read_key
 import time
 from rich.live import Live
 from rich.panel import Panel
@@ -6,38 +6,7 @@ from rich.align import Align
 from rich.text import Text
 from rich.console import Console
 from rich.layout import Layout
-from game.core import load_save
-
-
-def read_key():
-    ch = msvcrt.getch()
-
-    # Arrow keys
-    if ch in (b'\x00', b'\xe0'):
-        ch2 = msvcrt.getch()
-
-        if ch2 == b'H':
-            return "UP"
-        elif ch2 == b'P':
-            return "DOWN"
-        elif ch2 == b'K':
-            return "LEFT"
-        elif ch2 == b'M':
-            return "RIGHT"
-
-    # Ctrl+Q
-    if ch == b'\x11':
-        return "CTRL_Q"
-
-    # Ctrl+C
-    if ch == b'\x03':
-        return "CTRL_C"
-
-    # Enter
-    if ch == b'\r':
-        return "ENTER"
-
-    return None
+from game.core import SAVE
 
 
 def build_menu(selected):
@@ -116,7 +85,6 @@ def build_menu(selected):
         Align.center(text, vertical="middle")
     )
 
-    SAVE = load_save()
 
     current = SAVE.get("current_profile")
     profile_name = current if current else "Casual"
@@ -129,7 +97,7 @@ def build_menu(selected):
         difficulty = "medium"
 
     status = f"Profile: {profile_name} | Mode: {difficulty.upper()} | Best: {best}"
-    
+
     inner["bottom"].update(
         Align.center(
             Text(status + "    |    [↑/↓] Navigate   [Enter] Select", style="dim"),
@@ -153,12 +121,12 @@ def build_menu(selected):
 def show_menu():
     selected = 0
 
-    with Live(refresh_per_second=20, screen=True) as live:
+    with keyboard_mode(), Live(refresh_per_second=20, screen=True) as live:
         while True:
             try:
                 live.update(build_menu(selected))
 
-                if msvcrt.kbhit():
+                if key_available():
                     key = read_key()
 
                     if key == "UP":
@@ -169,6 +137,9 @@ def show_menu():
 
                     elif key == "ENTER":
                         return str(selected + 1)
+
+                    elif key in ("CTRL_C", "CTRL_Q"):
+                        return "6"
 
                 else:
                     time.sleep(0.03)
@@ -209,12 +180,12 @@ def show_difficulty_menu(current):
 
         return panel
 
-    with Live(refresh_per_second=20, screen=True) as live:
+    with keyboard_mode(), Live(refresh_per_second=20, screen=True) as live:
         while True:
             try:
                 live.update(build(selected))
 
-                if msvcrt.kbhit():
+                if key_available():
                     key = read_key()
 
                     if key == "UP":
@@ -225,6 +196,9 @@ def show_difficulty_menu(current):
 
                     elif key == "ENTER":
                         return options[selected].lower()
+
+                    elif key in ("CTRL_C", "CTRL_Q"):
+                        return current
 
                 else:
                     time.sleep(0.03)
@@ -244,10 +218,9 @@ SAVE_PATH = os.path.join(BASE, "data", "save.json")
 
 
 def show_stats():
-    SAVE = load_save()
     selected = 0
 
-    with Live(refresh_per_second=20, screen=True) as live:
+    with keyboard_mode(), Live(refresh_per_second=20, screen=True) as live:
         while True:
             players = list(SAVE["players"].keys())
             total_items = len(players) if players else 1
@@ -295,7 +268,7 @@ def show_stats():
             live.update(panel)
 
             try:
-                if msvcrt.kbhit():
+                if key_available():
                     ch = read_key()
 
                     if ch in ("UP", "LEFT"):
@@ -319,10 +292,9 @@ def show_stats():
 
 
 def show_player_detail(name):
-    SAVE = load_save()
     p = SAVE["players"][name]
 
-    with Live(refresh_per_second=20, screen=True) as live:
+    with keyboard_mode(), Live(refresh_per_second=20, screen=True) as live:
         while True:
             text = Text("\n")
 
@@ -360,7 +332,7 @@ def show_player_detail(name):
             live.update(panel)
 
             try:
-                if msvcrt.kbhit():
+                if key_available():
                     key = read_key()
 
                     if key in ("ENTER", "CTRL_Q", "CTRL_C"):
@@ -373,12 +345,11 @@ def show_player_detail(name):
 
 
 def select_profile():
-    SAVE = load_save()
 
     options = list(SAVE["players"].keys()) + ["Casual"]
     selected = 0
 
-    with Live(refresh_per_second=20, screen=True) as live:
+    with keyboard_mode(), Live(refresh_per_second=20, screen=True) as live:
         while True:
             text = Text("\n\n")
 
@@ -400,7 +371,7 @@ def select_profile():
             live.update(panel)
 
             try:
-                if msvcrt.kbhit():
+                if key_available():
                     ch = read_key()
                 else:
                     time.sleep(0.03)
