@@ -218,6 +218,21 @@ profiles, gameplay, and stats therefore see the same state. Creating a profile w
 an existing name keeps that player's scores; deleting the active profile also clears
 its resumable session. Skipping a resumed word advances to the next word.
 
+Saves are serialized to a temporary file in the same directory, flushed, and
+atomically replaced. Failed serialization or replacement preserves the previous
+save. Malformed JSON and invalid statistics/session shapes are copied byte for
+byte to a `save.corrupt-*.json` recovery file before starting with fresh state.
+The recovery path is printed at startup; keep that copy when repairing or restoring
+old statistics. Permission or backup failures stop loading instead of silently
+discarding data. Concurrent game processes are not coordinated; the last successful
+writer wins.
+
+Resuming preserves the saved difficulty and wrong-answer hint cadence. Each
+resumable game is counted once, while attempts and correct answers from later play
+are added only once. Casual games record their statistics globally. Older named
+profile sessions are treated as already counted, matching their previous save
+behavior; older casual sessions are counted on their next save.
+
 Run the regression tests with:
 
 ```sh
@@ -234,9 +249,6 @@ gameplay, saving, and exit through a pseudo-terminal.
 
 - UI tightly coupled with logic
 - difficulty affects word length, scramble, score, skips, and hint cadence; attempts remain unlimited
-- hint progression does not retain the wrong-answer counter across a resumed session
-- resumed sessions count as another game when saved; casual-mode global stats need further work
-- malformed save-file recovery and interrupted-write protection need further work
 - UI readability problems
 
 ---

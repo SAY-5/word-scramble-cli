@@ -204,6 +204,45 @@ class ProfileTests(unittest.TestCase):
         self.stack.enter_context(patch("builtins.print"))
         self.assertEqual(self.core.start_game("medium", None), "menu")
 
+    def test_resuming_does_not_count_another_game_and_keeps_hint_progress(self):
+        self.core.create_profile("Ada")
+        self.core.SAVE["players"]["Ada"]["preferred_difficulty"] = "easy"
+        self.game_keys(["x", "ENTER", "CTRL_Q", "x", "ENTER", "CTRL_Q"])
+        self.core.WORDS[:] = ["apple"]
+        self.core.start_game("easy", "Ada")
+        with patch("builtins.input", return_value="1"), patch("builtins.print"):
+            self.core.start_game("easy", "Ada")
+        self.assertEqual(self.core.SAVE["players"]["Ada"]["games"], 1)
+        self.assertEqual(self.core.SAVE["players"]["Ada"]["attempts"], 2)
+        self.assertEqual(sum(self.core.SAVE["session"]["revealed"]), 1)
+
+    def test_casual_play_records_global_statistics(self):
+        self.game_keys(["a", "p", "p", "l", "e", "ENTER", "CTRL_Q"])
+        self.core.WORDS[:] = ["apple"]
+        self.core.start_game("medium", None)
+        self.assertEqual(self.core.SAVE["global"]["best_score"], 2)
+        self.assertEqual(self.core.SAVE["global"]["games"], 1)
+        self.assertEqual(self.core.SAVE["global"]["correct"], 1)
+
+    def test_resume_keeps_saved_difficulty_when_profile_preference_changes(self):
+        self.core.create_profile("Ada")
+        render = self.game_keys(["CTRL_Q"])
+        self.core.SAVE["session"] = {
+            "active": True,
+            "profile": "Ada",
+            "word": "apple",
+            "scrambled": "aplpe",
+            "revealed": [False] * 5,
+            "score": 0,
+            "streak": 0,
+            "skips": 7,
+            "attempts": 0,
+            "difficulty": "easy",
+        }
+        with patch("builtins.input", return_value="1"), patch("builtins.print"):
+            self.core.start_game("medium", "Ada")
+        self.assertEqual(render.call_args.args[0], "easy")
+
 
 if __name__ == "__main__":
     unittest.main()
