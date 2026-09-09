@@ -12,8 +12,8 @@ This section is intentionally at the top so you don’t have to scroll.
 
 High-impact areas:
 
-- fix `state management` issues (`SAVE` vs `load_save()`)
-- replace `msvcrt` → make project work on `macOS` and `Linux`
+- improve save-file validation and recovery
+- broaden terminal compatibility testing
 - separate `UI` from `game logic`
 - improve `hint progression system`
 - implement real `difficulty logic`
@@ -180,7 +180,14 @@ word-game/
 
 ### Requirements
 
-- Python 3.x
+- Python 3.12 (tested)
+- An interactive terminal on Windows, macOS, or Linux
+
+Install the UI dependency:
+
+```sh
+python -m pip install -r requirements.txt
+```
 
 ### Run
 
@@ -190,36 +197,58 @@ python main.py
 
 ---
 
-# ⚠️ Platform Limitation
+# Keyboard support
 
-Current input system:
+`game/keyboard.py` translates Windows console keys and POSIX terminal sequences into
+the same actions. Use arrows to navigate, Enter to select, F2 to skip a word, and
+Ctrl+Q or Ctrl+C to return or exit. Profile names accept printable Unicode text.
+On macOS and Linux, terminal input settings are restored when a screen closes,
+including when an exception occurs.
 
-```id="8z1lvd"
-msvcrt
+Windows uses the standard-library `msvcrt` module only on Windows. macOS and Linux
+use `termios` and `select`; no additional keyboard dependency is required. Windows
+key decoding is covered with a simulated console; real Windows terminal testing
+remains welcome.
+
+## Startup and profile repairs
+
+Application imports no longer read or rewrite save files. `main()` loads data once
+with `initialize_game()`, which updates the shared `SAVE` dictionary in place. Menus,
+profiles, gameplay, and stats therefore see the same state. Creating a profile with
+an existing name keeps that player's scores; deleting the active profile also clears
+its resumable session. Skipping a resumed word advances to the next word.
+
+Saves are serialized to a temporary file in the same directory, flushed, and
+atomically replaced. Failed serialization or replacement preserves the previous
+save. Malformed JSON and invalid statistics/session shapes are copied byte for
+byte to a `save.corrupt-*.json` recovery file before starting with fresh state.
+The recovery path is printed at startup; keep that copy when repairing or restoring
+old statistics. Permission or backup failures stop loading instead of silently
+discarding data. Concurrent game processes are not coordinated; the last successful
+writer wins.
+
+Resuming preserves the saved difficulty and wrong-answer hint cadence. Each
+resumable game is counted once, while attempts and correct answers from later play
+are added only once. Casual games record their statistics globally. Older named
+profile sessions are treated as already counted, matching their previous save
+behavior; older casual sessions are counted on their next save.
+
+Run the regression tests with:
+
+```sh
+python -m unittest discover -s tests -v
 ```
 
-This means:
-
-- ✅ Windows → works
-- ❌ macOS → not supported
-- ❌ Linux → not supported
-
----
-
-## 🎯 Needed Fix
-
-Replace `msvcrt` with a cross-platform solution (e.g. `readchar`).
+Tests use temporary synthetic saves. The POSIX smoke test copies only Python source
+into a temporary directory, creates its own word data, then exercises profile setup,
+gameplay, saving, and exit through a pseudo-terminal.
 
 ---
 
 # 🐞 Known Issues
 
-- inconsistent state handling (`SAVE` vs `load_save()`)
 - UI tightly coupled with logic
-- stats navigation bugs
-- difficulty system incomplete
-- hint progression inconsistencies
-- skip system issues
+- difficulty affects word length, scramble, score, skips, and hint cadence; attempts remain unlimited
 - UI readability problems
 
 ---

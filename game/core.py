@@ -3,7 +3,9 @@ import json
 import random
 import time
 import sys
-import msvcrt
+import shutil
+import tempfile
+from game.keyboard import key_available, keyboard_mode, read_key as read_char
 
 from rich.live import Live
 from rich.layout import Layout
@@ -37,48 +39,6 @@ YELLOW = "\033[93m"
 RESET = "\033[0m"
 
 
-def read_char():
-    ch = msvcrt.getch()
-
-    # Arrow keys
-    if ch in (b'\x00', b'\xe0'):
-        ch2 = msvcrt.getch()
-
-        if ch2 == b'H':
-            return "UP"
-        elif ch2 == b'P':
-            return "DOWN"
-        elif ch2 == b'K':
-            return "LEFT"
-        elif ch2 == b'M':
-            return "RIGHT"
-        elif ch2 == b'<': # F2 key
-            return "SKIP"
-        return ""
-
-    # Ctrl+Q
-    if ch == b'\x11':
-        return "CTRL_Q"
-
-    # Ctrl+C
-    if ch == b'\x03':
-        return "CTRL_C"
-
-    # Backspace
-    if ch == b'\x08':
-        return "BACKSPACE"
-
-    # Enter
-    if ch == b'\r':
-        return "ENTER"
-
-
-    try:
-        return ch.decode()
-    except:
-        return ""
-
-
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAVE_PATH = os.path.join(BASE, "data", "save.json")
 HINTS_PATH = os.path.join(BASE, "data", "hints.json")
@@ -90,13 +50,24 @@ def valid(w):
 
 
 
-# ===== LOAD CACHE =====
-try:
-    with open(HINTS_PATH, encoding="utf-8") as f:
-        HINTS = json.load(f)
-except:
-    HINTS = {}
-WORDS = [w for w in HINTS.keys() if valid(w)]
+# Data is loaded explicitly at startup, never as an import side effect.
+HINTS = {}
+WORDS = []
+
+
+def initialize_game():
+    loaded = load_save()
+    SAVE.clear()
+    SAVE.update(loaded)
+    try:
+        with open(HINTS_PATH, encoding="utf-8") as f:
+            hints = json.load(f)
+    except (OSError, ValueError):
+        hints = {}
+    HINTS.clear()
+    HINTS.update(hints if isinstance(hints, dict) else {})
+    WORDS[:] = [w for w in HINTS if valid(w)]
+
 
 def get_meaning(word):
     if word in HINTS:
@@ -106,13 +77,88 @@ def get_meaning(word):
 
 # ===== STRONGER PROMPT =====
 
+def _fresh_save():
+    return {
+        "global": {"best_score": 0, "best_streak": 0, "games": 0},
+        "players": {}, "session": {"active": False}, "current_profile": None,
+    }
+
+
+def _validate_save(data):
+    """Reject shapes that would crash the profile, statistics, or resume UI."""
+    if not isinstance(data, dict):
+        raise ValueError("save must contain an object")
+    players = data.get("players", {})
+    global_stats = data.get("global", data)
+    session = data.get("session", {"active": False})
+    if not all(isinstance(value, dict) for value in (players, global_stats, session)):
+        raise ValueError("invalid save sections")
+    numeric = ("best_score", "best_streak", "games", "attempts", "correct",
+               "skips_used", "last_score", "last_streak")
+    for name, stats in [(None, global_stats), *players.items()]:
+        if name is not None and (not isinstance(name, str) or not name.strip()):
+            raise ValueError("invalid profile name")
+        if not isinstance(stats, dict):
+            raise ValueError("invalid player statistics")
+        for field in numeric:
+            value = stats.get(field, 0)
+            if type(value) is not int or value < 0:
+                raise ValueError("statistics must be nonnegative integers")
+        difficulty = stats.get("preferred_difficulty", "medium")
+        if not isinstance(difficulty, str) or difficulty not in DIFFICULTY_SETTINGS:
+            raise ValueError("invalid preferred difficulty")
+    profile = data.get("current_profile")
+    if profile is not None and (not isinstance(profile, str) or profile not in players):
+        raise ValueError("invalid current profile")
+    if type(session.get("active", False)) is not bool:
+        raise ValueError("invalid session status")
+    if session.get("active"):
+        word = session.get("word")
+        scrambled = session.get("scrambled")
+        revealed = session.get("revealed")
+        if not isinstance(word, str) or not valid(word):
+            raise ValueError("invalid resumable word")
+        if not isinstance(scrambled, str) or sorted(scrambled) != sorted(word):
+            raise ValueError("invalid resumable scramble")
+        if not isinstance(revealed, list) or len(revealed) != len(word) or any(type(v) is not bool for v in revealed):
+            raise ValueError("invalid hint state")
+        difficulty = session.get("difficulty", "medium")
+        if not isinstance(difficulty, str) or difficulty not in DIFFICULTY_SETTINGS:
+            raise ValueError("invalid saved difficulty")
+        owner = session.get("profile")
+        if owner is not None and (not isinstance(owner, str) or owner not in players):
+            raise ValueError("invalid session profile")
+        for field in ("score", "streak", "skips", "attempts"):
+            if type(session.get(field)) is not int or session[field] < 0:
+                raise ValueError("invalid session counters")
+        if type(session.get("wrong", 0)) is not int or session.get("wrong", 0) < 0:
+            raise ValueError("invalid hint counter")
+        if type(session.get("counted", False)) is not bool:
+            raise ValueError("invalid session accounting")
+
+
+def _recover_save():
+    """Keep every original byte before returning a fresh, usable state."""
+    directory = os.path.dirname(os.path.abspath(SAVE_PATH))
+    descriptor, backup = tempfile.mkstemp(prefix="save.corrupt-", suffix=".json", dir=directory)
+    os.close(descriptor)
+    try:
+        shutil.copyfile(SAVE_PATH, backup)
+    except BaseException:
+        os.unlink(backup)
+        raise
+    print(f"The save file could not be loaded. Its original contents are preserved at {backup}.", file=sys.stderr)
+    return _fresh_save()
+
+
 def load_save():
     if os.path.exists(SAVE_PATH):
         try:
             with open(SAVE_PATH, encoding="utf-8") as f:
                 data = json.load(f)
-        except:
-            data = {}
+            _validate_save(data)
+        except (ValueError, RecursionError):
+            return _recover_save()
 
         # ✅ ensure correct structure
         if not isinstance(data, dict):
@@ -126,7 +172,9 @@ def load_save():
                     "best_streak": data.get("best_streak", 0),
                     "games": data.get("games", 0)
                 },
-                "players": {}
+                "players": data.get("players", {}),
+                "session": data.get("session", {"active": False}),
+                "current_profile": data.get("current_profile"),
             }
 
         # 🔥 SAFETY FIXES
@@ -135,6 +183,8 @@ def load_save():
 
         if "global" not in data or not isinstance(data["global"], dict):
             data["global"] = {"best_score": 0, "best_streak": 0, "games": 0}
+        for field in ("best_score", "best_streak", "games"):
+            data["global"].setdefault(field, 0)
 
         # 🔥 SESSION STORAGE
         if "session" not in data or not isinstance(data["session"], dict):
@@ -156,17 +206,46 @@ def load_save():
         return data
 
     # ✅ fresh file
-    return {
-        "global": {"best_score": 0, "best_streak": 0, "games": 0},
-        "players": {}
-    }
+    return _fresh_save()
+
+
+def create_profile(name):
+    """Select a trimmed name, preserving stats if that profile already exists."""
+    name = name.strip()
+    if not name:
+        raise ValueError("profile name must not be empty")
+    SAVE["players"].setdefault(name, {
+        "best_score": 0, "best_streak": 0, "games": 0,
+        "attempts": 0, "correct": 0, "skips_used": 0,
+        "last_score": 0, "last_streak": 0, "preferred_difficulty": "medium",
+    })
+    SAVE["current_profile"] = name
+    return name
+
+
+def delete_profile(name):
+    SAVE["players"].pop(name, None)
+    if SAVE.get("current_profile") == name:
+        SAVE["current_profile"] = None
+    if SAVE.get("session", {}).get("profile") == name:
+        SAVE["session"] = {"active": False}
 
 
 def save_data(data):
-    with open(SAVE_PATH, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
+    directory = os.path.dirname(os.path.abspath(SAVE_PATH))
+    os.makedirs(directory, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=".save-", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary, SAVE_PATH)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
-def update_stats(name, score, streak, attempts=0, correct=0, skips_used=0):
+def update_stats(name, score, streak, attempts=0, correct=0, skips_used=0, *, count_game=True):
     if name is None:
         target = SAVE["global"]
     else:
@@ -186,7 +265,7 @@ def update_stats(name, score, streak, attempts=0, correct=0, skips_used=0):
 
     target["best_score"] = max(target.get("best_score", 0), score)
     target["best_streak"] = max(target.get("best_streak", 0), streak)
-    target["games"] = target.get("games", 0) + 1
+    target["games"] = target.get("games", 0) + int(count_game)
 
     target["attempts"] = target.get("attempts", 0) + attempts
     target["correct"] = target.get("correct", 0) + correct
@@ -222,7 +301,7 @@ def choose_existing_player(live):
 
         # 🔥 INPUT HANDLING (FIXED)
         try:
-            if msvcrt.kbhit():
+            if key_available():
                 ch = read_char()
             else:
                 time.sleep(0.03)
@@ -281,7 +360,7 @@ def save_prompt(live, score, streak):
         live.update(Align.center(panel, vertical="middle"))
 
         try:
-            if msvcrt.kbhit():
+            if key_available():
                 ch = read_char()
             else:
                 time.sleep(0.03)
@@ -322,9 +401,9 @@ def save_prompt(live, score, streak):
             current_input += ch
 
 
-SAVE = load_save()
+SAVE = {"global": {"best_score": 0, "best_streak": 0, "games": 0},
+        "players": {}, "session": {"active": False}, "current_profile": None}
 CURRENT_PROFILE = None
-save_data(SAVE)
 
 def scramble(w, difficulty):
     if difficulty == "easy":
@@ -489,7 +568,7 @@ def start_game(difficulty, profile):
     else:
         score = 0
         streak = 0
-    if profile and profile in SAVE["players"]:
+    if not resume_mode and profile and profile in SAVE["players"]:
         difficulty = SAVE["players"][profile].get("preferred_difficulty", difficulty)
 
     settings = DIFFICULTY_SETTINGS[difficulty]
@@ -505,6 +584,8 @@ def start_game(difficulty, profile):
     total_attempts = 0
     total_skips = 0
     fastest = None
+    # Older named-profile saves already counted the game; casual saves did not.
+    game_counted = resume_mode and session.get("counted", profile is not None)
 
 
 
@@ -531,6 +612,10 @@ def start_game(difficulty, profile):
             elif difficulty == "hard":
                 pool = [w for w in WORDS if len(w) >= 6]
 
+        if not pool and not resume_mode:
+            print(f"No words available for {difficulty} mode. Check data/hints.json.")
+            return "menu"
+
         if resume_mode:
             word = session["word"]
         else:
@@ -549,7 +634,7 @@ def start_game(difficulty, profile):
             attempts = session["attempts"]
         else:
             attempts = 0
-        wrong = 0
+        wrong = session.get("wrong", attempts) if resume_mode else 0
         start_time = time.time()
 
         if resume_mode:
@@ -563,7 +648,7 @@ def start_game(difficulty, profile):
         current_input = ""
         cursor_pos = 0
 
-        with Live(refresh_per_second=30, screen=True) as live:
+        with keyboard_mode(), Live(refresh_per_second=30, screen=True) as live:
 
             while True:
                 if feedback and time.time() - feedback_time > 1:
@@ -578,7 +663,7 @@ def start_game(difficulty, profile):
                 ))
 
                 try:
-                    if msvcrt.kbhit():
+                    if key_available():
                         ch = read_char()
                     else:
                         time.sleep(0.03)
@@ -591,6 +676,7 @@ def start_game(difficulty, profile):
                     if skips > 0:
                         skips -= 1
                         total_skips += 1
+                        resume_mode = False
                         feedback = f"⤼ Skipped! Remaining: {skips}"
                         feedback_time = time.time()
 
@@ -630,12 +716,14 @@ def start_game(difficulty, profile):
                         "streak": streak,
                         "skips": skips,
                         "attempts": attempts,
+                        "wrong": wrong,
+                        "counted": True,
                         "difficulty": difficulty
                     }
 
                     # 🔥 ALSO SAVE STATS (optional but good)
-                    if profile is not None:
-                        update_stats(profile, score, streak, total_attempts, total_correct, total_skips)
+                    update_stats(profile, score, streak, total_attempts, total_correct, total_skips,
+                                 count_game=not game_counted)
 
                     save_data(SAVE)
 
@@ -721,7 +809,7 @@ def start_game(difficulty, profile):
                         )
                         cursor_pos -= 1
 
-                else:
+                elif len(ch) == 1 and ch.isprintable():
                     current_input = (
                         current_input[:cursor_pos] +
                         ch +
@@ -733,6 +821,3 @@ def start_game(difficulty, profile):
     #     print("\nYou failed this level. Retry.")
     #     input("Press Enter → Retry Level...")
     #     continue
-
-
-from game.menu import show_menu

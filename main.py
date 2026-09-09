@@ -1,4 +1,4 @@
-from game.core import start_game, SAVE, save_data
+from game.core import start_game, SAVE, save_data, initialize_game, delete_profile
 from game.menu import show_menu, show_difficulty_menu, show_stats, show_player_detail, select_profile
 from game.stats import show_reset_menu, select_player_with_preview, confirm_action, setup_profile
 
@@ -10,6 +10,7 @@ import time
 
 
 def main():
+    initialize_game()
     console = Console()
     difficulty = "medium"
 
@@ -18,6 +19,10 @@ def main():
         profile = setup_profile()
         SAVE["current_profile"] = profile
         save_data(SAVE)
+
+    difficulty = SAVE["players"].get(SAVE.get("current_profile"), {}).get(
+        "preferred_difficulty", "medium"
+    )
 
     while True:
         choice = show_menu()
@@ -48,8 +53,9 @@ def main():
         elif choice == "4":
             from game.stats import profile_menu
             profile_menu()
-            from game.core import load_save
-            globals()["SAVE"] = load_save()
+            difficulty = SAVE["players"].get(SAVE.get("current_profile"), {}).get(
+                "preferred_difficulty", "medium"
+            )
 
         # 🔄 RESET
         elif choice == "5":
@@ -59,6 +65,8 @@ def main():
                 if confirm_action("Reset ALL stats?"):
                     SAVE["global"] = {"best_score": 0, "best_streak": 0, "games": 0}
                     SAVE["players"] = {}
+                    SAVE["current_profile"] = None
+                    SAVE["session"] = {"active": False}
 
             elif action == 1:
                 if confirm_action("Reset global stats?"):
@@ -81,8 +89,11 @@ def main():
             elif action == 3:
                 name = select_player_with_preview("Delete Player")
                 if name and confirm_action(f"Delete {name}?"):
-                    del SAVE["players"][name]
+                    delete_profile(name)
 
+            difficulty = SAVE["players"].get(SAVE.get("current_profile"), {}).get(
+                "preferred_difficulty", "medium"
+            )
             save_data(SAVE)
 
         # 🚪 EXIT
